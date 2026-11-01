@@ -8,7 +8,8 @@ import {
   STRIPE_WEBHOOK_SECRET,
   BASE_URL1,
   WEB_TOKEN_SECRET,
-  CHECKSUM_SECRET
+  CHECKSUM_SECRET,
+  STRIPE_TRIAL_DAYS
 } from "../config/env.js";
 
 import {
@@ -85,6 +86,18 @@ async function getCustomerByUserId(user_id) {
   );
   
   return customerId;
+}
+
+// A customer gets the free trial only once. Local cancelled rows are purged after 2 days
+// (see get_user_subscriptions), so Stripe's subscription history is the source of truth.
+async function isEligibleForTrial(customerId) {
+  if (STRIPE_TRIAL_DAYS <= 0) return false;
+  const previous = await stripe.subscriptions.list({
+    customer: customerId,
+    status: "all",
+    limit: 1
+  });
+  return previous.data.length === 0;
 }
 
 // ========== CONTROLLERS ==========
@@ -272,6 +285,8 @@ export const post_subscription = asyncHandler(async (req, res) => {
   const success_url = `${BASE_URL1}/payment-success?session_id={CHECKOUT_SESSION_ID}`;
   const cancel_url = `${BASE_URL1}/payment-cancelled`;
 
+  const withTrial = await isEligibleForTrial(customerId);
+
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     // payment_method_types: ["card", "sepa_debit"], 
@@ -286,18 +301,29 @@ export const post_subscription = asyncHandler(async (req, res) => {
       plan_id: planData.id.toString(),
       device_id: req.body.device_id
     },
+    // Always collect a card, even when the first charge is €0 because of the trial
+    payment_method_collection: "always",
     subscription_data: {
       metadata: {
         user_id: user_id.toString(),
         plan_id: planData.id.toString(),
         device_id: req.body.device_id
-      }
+      },
+      ...(withTrial && {
+        trial_period_days: STRIPE_TRIAL_DAYS,
+        trial_settings: {
+          end_behavior: { missing_payment_method: "cancel" }
+        }
+      })
     },
     success_url,
     cancel_url
   });
 
-  return sendSuccess(res, { url: session.url });
+  return sendSuccess(res, {
+    url: session.url,
+    trial_days: withTrial ? STRIPE_TRIAL_DAYS : 0
+  });
 });
 
 export const get_subscription_status = asyncHandler(async (req, res) => {
@@ -319,8 +345,8 @@ export const get_subscription_status = asyncHandler(async (req, res) => {
   if (!subscription) {
     const session = await stripe.checkout.sessions.retrieve(session_id);
     
-    // If Stripe says it's paid, but our DB is empty, the webhook is likely still processing
-    if (session.payment_status === 'paid') {
+    // If Stripe says it's paid (or a €0 trial start), but our DB is empty, the webhook is likely still processing
+    if (session.status === 'complete' && ['paid', 'no_payment_required'].includes(session.payment_status)) {
       return sendSuccess(res, {
         isActive: true,
         sub_id: null,

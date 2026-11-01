@@ -48,3 +48,6 @@ export const {
 } = process.env;
 
 export const PORT = process.env.PORT || 3000;
+
+// Free trial length (days) applied to every subscription plan at checkout. Set to 0 to disable.
+export const STRIPE_TRIAL_DAYS = Number.parseInt(process.env.STRIPE_TRIAL_DAYS ?? '7', 10) || 0;

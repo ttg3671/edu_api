@@ -48,6 +48,13 @@ const getUserIdByStripeSubId = async (db, stripeSubId) => {
   return sub?.user_id;
 };
 
+// Since Stripe API 2025-03-31 (this SDK pins 2026-02-25.clover) `invoice.subscription`
+// moved to `invoice.parent.subscription_details.subscription`. Support both shapes.
+const getInvoiceSubscriptionId = (invoice) => {
+  const sub = invoice.parent?.subscription_details?.subscription ?? invoice.subscription;
+  return typeof sub === 'string' ? sub : sub?.id || null;
+};
+
 const worker = new Worker('stripe-webhooks', async (job) => {
   const { event } = job.data;
   const db = await dbConnectionPromise;
@@ -84,10 +91,14 @@ const worker = new Worker('stripe-webhooks', async (job) => {
 
           logger.info(`Inserted/Updated subscription for user ${userId}`);
           await invalidateUserCache(userId);
+          const isTrial = subscription.status === 'trialing';
           notifyUser(userId, session.metadata?.device_id, 'payment_success', {
-            message: 'Your payment was successful!',
+            message: isTrial
+              ? 'Your free trial has started!'
+              : 'Your payment was successful!',
             status: subscription.status,
-            plan_id: planId
+            plan_id: planId,
+            trial_end: subscription.trial_end || null
           });
         }
         break;
@@ -176,19 +187,24 @@ const worker = new Worker('stripe-webhooks', async (job) => {
 
       case 'invoice.payment_succeeded': {
         const invoice = event.data.object;
-        if (invoice.subscription) {
-          const subscription = await stripe.subscriptions.retrieve(invoice.subscription);
-          
+        const subId = getInvoiceSubscriptionId(invoice);
+        if (subId) {
+          const subscription = await stripe.subscriptions.retrieve(subId);
+
           await db.query(
-            `UPDATE user_subscriptions SET 
-            status = ?, 
-            current_period_end = FROM_UNIXTIME(?) 
+            `UPDATE user_subscriptions SET
+            status = ?,
+            current_period_end = FROM_UNIXTIME(?)
             WHERE stripe_sub_id = ?`,
-            [subscription.status, subscription.items?.data[0]?.current_period_end || null, invoice.subscription]
+            [subscription.status, subscription.items?.data[0]?.current_period_end || null, subId]
           );
-          
-          const userId = await getUserIdByStripeSubId(db, invoice.subscription);
+
+          const userId = await getUserIdByStripeSubId(db, subId);
           await invalidateUserCache(userId);
+
+          // The €0 invoice issued when a trial starts is not a real payment
+          if (invoice.amount_paid === 0) break;
+
           notifyUser(userId, subscription.metadata?.device_id, 'payment_success', {
             message: 'Your subscription payment was successful!',
             status: subscription.status
@@ -199,17 +215,18 @@ const worker = new Worker('stripe-webhooks', async (job) => {
 
       case 'invoice.payment_failed': {
         const invoice = event.data.object;
-        if (invoice.subscription) {
+        const subId = getInvoiceSubscriptionId(invoice);
+        if (subId) {
           await db.query(
             "UPDATE user_subscriptions SET status = 'past_due' WHERE stripe_sub_id = ?",
-            [invoice.subscription]
+            [subId]
           );
-          
-          const userId = await getUserIdByStripeSubId(db, invoice.subscription);
+
+          const userId = await getUserIdByStripeSubId(db, subId);
           await invalidateUserCache(userId);
 
           // Retrieve subscription to get metadata (device_id)
-          const subscription = await stripe.subscriptions.retrieve(invoice.subscription);
+          const subscription = await stripe.subscriptions.retrieve(subId);
           
           notifyUser(userId, subscription.metadata?.device_id, 'payment_failed', {
             message: 'Your payment failed. Please update your payment method.',
@@ -219,6 +236,18 @@ const worker = new Worker('stripe-webhooks', async (job) => {
         break;
       }
       
+      case 'customer.subscription.trial_will_end': {
+        // Stripe sends this 3 days before the trial converts to a paid subscription
+        const subscription = event.data.object;
+        const userId = await getUserIdByStripeSubId(db, subscription.id);
+        notifyUser(userId, subscription.metadata?.device_id, 'trial_will_end', {
+          message: 'Your free trial ends soon. Your subscription will start automatically.',
+          status: subscription.status,
+          trial_end: subscription.trial_end
+        });
+        break;
+      }
+
       default:
         logger.info(`Unhandled event type in worker: ${event.type}`);
     }

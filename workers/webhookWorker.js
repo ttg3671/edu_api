@@ -55,6 +55,29 @@ const getInvoiceSubscriptionId = (invoice) => {
   return typeof sub === 'string' ? sub : sub?.id || null;
 };
 
+// The webhook endpoint is pinned to an older API version (2022-11-15), where
+// `items.data[].current_period_end` does not exist in event payloads; it lived on
+// the subscription itself. Read both so we never write NULL (which blocks videos).
+const getPeriodEnd = (subscription) =>
+  subscription.items?.data?.[0]?.current_period_end ?? subscription.current_period_end ?? null;
+
+// Event payloads are snapshots and BullMQ may process events out of order (e.g. an
+// `updated: active` arriving after `invoice.payment_failed`). Always re-read the live
+// subscription from Stripe and store that, so the DB matches Stripe's current state:
+// trialing -> trial running (videos play), active -> paid, past_due/unpaid/canceled -> blocked.
+const syncSubscriptionFromStripe = async (db, stripeSubId) => {
+  const subscription = await stripe.subscriptions.retrieve(stripeSubId);
+  await db.query(
+    `UPDATE user_subscriptions SET
+    status = ?,
+    current_period_end = FROM_UNIXTIME(?),
+    cancel_at_period_end = ?
+    WHERE stripe_sub_id = ?`,
+    [subscription.status, getPeriodEnd(subscription), subscription.cancel_at_period_end ? 1 : 0, stripeSubId]
+  );
+  return subscription;
+};
+
 const worker = new Worker('stripe-webhooks', async (job) => {
   const { event } = job.data;
   const db = await dbConnectionPromise;
@@ -76,7 +99,7 @@ const worker = new Worker('stripe-webhooks', async (job) => {
           }
 
           const subscription = await stripe.subscriptions.retrieve(stripeSubId);
-          let periodEnd = subscription.items?.data[0]?.current_period_end || null;
+          const periodEnd = getPeriodEnd(subscription);
           
           await db.query(
             `INSERT INTO user_subscriptions 
@@ -105,7 +128,8 @@ const worker = new Worker('stripe-webhooks', async (job) => {
       }
 
       case 'customer.subscription.created': {
-        const subscription = event.data.object;
+        // Live object, not the (old API version) payload — see syncSubscriptionFromStripe
+        const subscription = await stripe.subscriptions.retrieve(event.data.object.id);
         let userId = subscription.metadata?.user_id;
         let planId = subscription.metadata?.plan_id;
 
@@ -138,7 +162,7 @@ const worker = new Worker('stripe-webhooks', async (job) => {
           status = VALUES(status), 
           current_period_end = VALUES(current_period_end),
           plan_id = VALUES(plan_id)`,
-          [userId, planId, subscription.id, subscription.status, subscription.items?.data[0]?.current_period_end || null]
+          [userId, planId, subscription.id, subscription.status, getPeriodEnd(subscription)]
         );
 
         logger.info(`Created subscription for user ${userId}`);
@@ -147,21 +171,8 @@ const worker = new Worker('stripe-webhooks', async (job) => {
       }
 
       case 'customer.subscription.updated': {
-        const subscription = event.data.object;
-        
-        await db.query(
-          `UPDATE user_subscriptions SET 
-          status = ?, 
-          current_period_end = FROM_UNIXTIME(?),
-          cancel_at_period_end = ?
-          WHERE stripe_sub_id = ?`,
-          [
-            subscription.status, 
-            subscription.items?.data[0]?.current_period_end || null, 
-            subscription.cancel_at_period_end ? 1 : 0,
-            subscription.id
-          ]
-        );
+        // Covers trial end: trialing -> active (paid) or -> past_due/unpaid (payment failed)
+        const subscription = await syncSubscriptionFromStripe(db, event.data.object.id);
 
         const userId = await getUserIdByStripeSubId(db, subscription.id);
         await invalidateUserCache(userId);
@@ -189,15 +200,8 @@ const worker = new Worker('stripe-webhooks', async (job) => {
         const invoice = event.data.object;
         const subId = getInvoiceSubscriptionId(invoice);
         if (subId) {
-          const subscription = await stripe.subscriptions.retrieve(subId);
-
-          await db.query(
-            `UPDATE user_subscriptions SET
-            status = ?,
-            current_period_end = FROM_UNIXTIME(?)
-            WHERE stripe_sub_id = ?`,
-            [subscription.status, subscription.items?.data[0]?.current_period_end || null, subId]
-          );
+          // First payment after the trial: status becomes 'active' here
+          const subscription = await syncSubscriptionFromStripe(db, subId);
 
           const userId = await getUserIdByStripeSubId(db, subId);
           await invalidateUserCache(userId);
@@ -217,21 +221,20 @@ const worker = new Worker('stripe-webhooks', async (job) => {
         const invoice = event.data.object;
         const subId = getInvoiceSubscriptionId(invoice);
         if (subId) {
-          await db.query(
-            "UPDATE user_subscriptions SET status = 'past_due' WHERE stripe_sub_id = ?",
-            [subId]
-          );
+          // Store Stripe's live status (past_due / unpaid / canceled) — anything other
+          // than active/trialing blocks videos. If a later retry already succeeded, the
+          // live status is 'active' and we must not overwrite it with past_due.
+          const subscription = await syncSubscriptionFromStripe(db, subId);
 
           const userId = await getUserIdByStripeSubId(db, subId);
           await invalidateUserCache(userId);
 
-          // Retrieve subscription to get metadata (device_id)
-          const subscription = await stripe.subscriptions.retrieve(subId);
-          
-          notifyUser(userId, subscription.metadata?.device_id, 'payment_failed', {
-            message: 'Your payment failed. Please update your payment method.',
-            status: 'past_due'
-          });
+          if (!['active', 'trialing'].includes(subscription.status)) {
+            notifyUser(userId, subscription.metadata?.device_id, 'payment_failed', {
+              message: 'Your payment failed. Please update your payment method.',
+              status: subscription.status
+            });
+          }
         }
         break;
       }

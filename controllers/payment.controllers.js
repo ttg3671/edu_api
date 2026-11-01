@@ -252,6 +252,8 @@ export const post_subscription = asyncHandler(async (req, res) => {
     throw createError("The selected subscription plan is currently unavailable. Please choose another plan.", 400);
   }
 
+  // console.log(planData);
+
   // Verify device ownership
   // const deviceFp = device_id ? (/^[a-f0-9]{64}$/i.test(device_id) ? device_id : generateDeviceFingerprint(device_id)) : null;
   const [[deviceFound]] = await db.query(
@@ -289,8 +291,9 @@ export const post_subscription = asyncHandler(async (req, res) => {
 
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
-    // payment_method_types: ["card", "sepa_debit"], 
-    payment_method_types: ["card"], 
+    // Don't pass payment_method_types: with a trial (€0 due today) Stripe rejects
+    // ["card"] with "total amount due cannot be zero in `payment` mode". Payment
+    // methods come from the Dashboard settings instead (card is enabled there).
     customer: customerId,
     line_items: [{
       price: planData.stripe_price_id,

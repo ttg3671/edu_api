@@ -3,6 +3,18 @@ export const UserRole = {
   USER: 'USER'
 }
 
+// users.user_type (app accounts). Not the same as the JWT role above.
+export const UserType = {
+  USER: 'user',
+  STAFF: 'staff'
+};
+
+export const CommentStatus = {
+  VISIBLE: 'visible',
+  HIDDEN: 'hidden',
+  DELETED: 'deleted'
+};
+
 export const UIStyle = {
   GRID: 'grid',
   LIST: 'list',
@@ -32,6 +44,8 @@ export const SubscriptionStatus = {
   CANCELLED: 'cancelled'
 };
 
+Object.freeze(UserType);
+Object.freeze(CommentStatus);
 Object.freeze(UIStyle);
 Object.freeze(LayoutType);
 Object.freeze(AspectRatio);

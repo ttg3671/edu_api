@@ -296,7 +296,7 @@ export const sendVerificationEmail = async (email, token, device, name = 'Miembr
 };
 
 /**
- * Send access steps email with direct "Access now" button opening in a new tab
+ * Send access steps email with direct "Acceder ahora" button opening in a new tab
  * @param {string|Object} emailOrOptions - Recipient email address or options object
  * @param {string} [link] - One-time / web access URL
  * @param {string} [name='Miembro'] - User's name
@@ -348,7 +348,7 @@ export const sendAccessStepsEmail = async (emailOrOptions, link, name = 'Miembro
                 <div style="background-color: #2563eb; color: #ffffff; width: 24px; height: 24px; border-radius: 50%; text-align: center; line-height: 24px; font-size: 12px; font-weight: 700;">1</div>
               </td>
               <td style="vertical-align: top; padding-bottom: 12px; font-size: 14px; color: #334155; line-height: 1.5;">
-                Haz clic en el botón <strong>"Access now"</strong> a continuación.
+                Haz clic en el botón <strong>"Acceder ahora"</strong> a continuación.
               </td>
             </tr>
             <tr>
@@ -371,7 +371,7 @@ export const sendAccessStepsEmail = async (emailOrOptions, link, name = 'Miembro
         </div>
 
         <div class="btn-container">
-          <a href="${accessLink}" target="_blank" rel="noopener noreferrer" class="btn" style="background-color: #2563eb; color: #ffffff !important; padding: 14px 32px; font-size: 16px; font-weight: 700; text-decoration: none; border-radius: 8px; display: inline-block;">Access now</a>
+          <a href="${accessLink}" target="_blank" rel="noopener noreferrer" class="btn" style="background-color: #2563eb; color: #ffffff !important; padding: 14px 32px; font-size: 16px; font-weight: 700; text-decoration: none; border-radius: 8px; display: inline-block;">Acceder ahora</a>
         </div>
 
         <p class="note">Si el botón no funciona, copia y pega el siguiente enlace directamente en tu navegador:</p>
@@ -387,7 +387,7 @@ export const sendAccessStepsEmail = async (emailOrOptions, link, name = 'Miembro
     </html>
   `;
 
-  const text = `¡Hola ${displayName}!\n\nHas solicitado los pasos para acceder a tu plataforma en Edu Garcia Movimiento.\n\nPasos de acceso:\n1. Haz clic en el siguiente enlace o botón 'Access now':\n${accessLink}\n2. El enlace abrirá una nueva pestaña en tu navegador e iniciará tu sesión automáticamente.\n3. Disfruta de todo tu contenido y entrenamientos.\n\nSi no solicitaste este correo, puedes ignorarlo de forma segura.\n\n© ${new Date().getFullYear()} Edu Garcia Movimiento`;
+  const text = `¡Hola ${displayName}!\n\nHas solicitado los pasos para acceder a tu plataforma en Edu Garcia Movimiento.\n\nPasos de acceso:\n1. Haz clic en el siguiente enlace o botón 'Acceder ahora':\n${accessLink}\n2. El enlace abrirá una nueva pestaña en tu navegador e iniciará tu sesión automáticamente.\n3. Disfruta de todo tu contenido y entrenamientos.\n\nSi no solicitaste este correo, puedes ignorarlo de forma segura.\n\n© ${new Date().getFullYear()} Edu Garcia Movimiento`;
 
   return await sendEmail({
     to: email,

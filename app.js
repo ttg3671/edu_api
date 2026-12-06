@@ -22,6 +22,8 @@ import paymentRouter from "./routes/payment.routes.js";
 import deleteRouter from "./routes/delete.routes.js";
 import notificationRouter from "./routes/notification.routes.js";
 import cloudinaryRouter from "./routes/cloudinary.routes.js";
+import favouriteRouter from "./routes/favourite.routes.js";
+import commentRouter from "./routes/comment.routes.js";
 
 import errorMiddleware from "./middleware/error.middleware.js";
 
@@ -61,6 +63,8 @@ app.use("/api/v1/users", userRouter);
 app.use("/api/v1/devices", devicesRouter);
 app.use("/api/v1/profile", profileRouter);
 app.use("/api/v1/cloudinary", cloudinaryRouter);
+app.use("/api/v1/favourites", favouriteRouter);
+app.use("/api/v1/comments", commentRouter);
 
 app.use("/api/v1/payments", paymentRouter);
 app.use("/api/v1/logout", logoutRouter);

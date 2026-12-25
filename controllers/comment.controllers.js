@@ -22,23 +22,24 @@ import { CommentStatus, UserType } from "../utils/enums.js";
 const FIRST_PAGE_CACHE_TTL = 30;      // seconds: first page of a video's comments
 const COMMENT_RATE_LIMIT = 10;        // max comments + replies ...
 const COMMENT_RATE_WINDOW = 60;       // ... per user per this many seconds
-const DEFAULT_AUTHOR_NAME = "Usuario";
+const DEFAULT_PROFILE_NAME = "Member"; // name given to new profiles at signup/login
+const DEFAULT_AUTHOR_NAME = "Usuario"; // last resort, if the user has no email
 
 // Columns returned for every comment (c = comments, u = author, rt = replied-to comment)
-const COMMENT_COLUMNS = `
+export const COMMENT_COLUMNS = `
   c.id, c.video_id, c.user_id, c.parent_id, c.reply_to_id,
-  c.author_name, c.author_avatar, c.body, c.status,
+  c.author_name, c.body, c.status,
   c.is_pinned, c.staff_hearted, c.like_count, c.reply_count,
   c.edited_at, c.created_at,
   (u.user_type = '${UserType.STAFF}') AS author_is_staff,
   rt.author_name AS reply_to_name
 `;
-const COMMENT_JOINS = `
+export const COMMENT_JOINS = `
   JOIN users u ON u.id = c.user_id
   LEFT JOIN comments rt ON rt.id = c.reply_to_id
 `;
 
-const videoCachePattern = (videoId) => `comments:video:${videoId}:*`;
+export const videoCachePattern = (videoId) => `comments:video:${videoId}:*`;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -100,29 +101,43 @@ const assertVideoAccess = async (db, viewer, videoId, isFree) => {
   if (!subscription) throw createError("Active subscription required", 403);
 };
 
-/** Name/avatar shown on the comment: the profile of this device, else any profile, else default */
-const getAuthorSnapshot = async (db, userId, rawDeviceId) => {
+/** First letter of the user's email, for users who never set a profile name */
+const getEmailInitial = async (db, userId) => {
+  const [[user]] = await db.query("SELECT email FROM users WHERE id = ? LIMIT 1", [userId]);
+  return user?.email?.trim().charAt(0).toUpperCase() || DEFAULT_AUTHOR_NAME;
+};
+
+/**
+ * Name shown on the comment: the profile of this device, else any profile.
+ * If there is no name, or it is still the default "Member", use the email's first letter.
+ */
+export const getAuthorSnapshot = async (db, userId, rawDeviceId) => {
+  let profile;
+
   if (rawDeviceId) {
     const fp = /^[a-f0-9]{64}$/i.test(rawDeviceId) ? rawDeviceId : generateDeviceFingerprint(rawDeviceId);
-    const [[profile]] = await db.query(
-      `SELECT name, avatar_url FROM user_profiles
+    [[profile]] = await db.query(
+      `SELECT name FROM user_profiles
        WHERE user_id = ? AND device_fingerprint = ? AND name IS NOT NULL AND name <> ''
        LIMIT 1`,
       [userId, fp]
     );
-    if (profile) return { name: profile.name, avatar: profile.avatar_url || null };
   }
 
-  const [[anyProfile]] = await db.query(
-    `SELECT name, avatar_url FROM user_profiles
-     WHERE user_id = ? AND name IS NOT NULL AND name <> ''
-     ORDER BY updated_at DESC
-     LIMIT 1`,
-    [userId]
-  );
-  if (anyProfile) return { name: anyProfile.name, avatar: anyProfile.avatar_url || null };
+  if (!profile) {
+    [[profile]] = await db.query(
+      `SELECT name FROM user_profiles
+       WHERE user_id = ? AND name IS NOT NULL AND name <> ''
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+      [userId]
+    );
+  }
 
-  return { name: DEFAULT_AUTHOR_NAME, avatar: null };
+  const name = profile?.name.trim();
+  if (name && name.toLowerCase() !== DEFAULT_PROFILE_NAME.toLowerCase()) return { name };
+
+  return { name: await getEmailInitial(db, userId) };
 };
 
 /** Simple fixed-window limiter in Redis; fails open if Redis is down */
@@ -142,7 +157,7 @@ const assertCommentRateLimit = async (userId) => {
 };
 
 /** Which of these comments has the viewer liked? */
-const getLikedSet = async (db, userId, comments) => {
+export const getLikedSet = async (db, userId, comments) => {
   const ids = comments.filter(c => c.status !== CommentStatus.DELETED).map(c => c.id);
   if (!ids.length) return new Set();
   const [rows] = await db.query(
@@ -153,7 +168,7 @@ const getLikedSet = async (db, userId, comments) => {
 };
 
 /** Shape a DB row for the API (never exposes user ids) */
-const formatComment = (row, viewer, likedSet = new Set()) => {
+export const formatComment = (row, viewer, likedSet = new Set()) => {
   const isDeleted = row.status === CommentStatus.DELETED;
   const isRoot = row.parent_id === null;
 
@@ -164,7 +179,6 @@ const formatComment = (row, viewer, likedSet = new Set()) => {
     reply_to_name: row.reply_to_id ? row.reply_to_name || null : null,
     author: isDeleted ? null : {
       name: row.author_name,
-      avatar: row.author_avatar,
       is_staff: Boolean(Number(row.author_is_staff))
     },
     body: isDeleted ? null : row.body,
@@ -184,7 +198,7 @@ const formatComment = (row, viewer, likedSet = new Set()) => {
   return comment;
 };
 
-const fetchCommentById = async (db, commentId) => {
+export const fetchCommentById = async (db, commentId) => {
   const [[row]] = await db.query(
     `SELECT ${COMMENT_COLUMNS} FROM comments c ${COMMENT_JOINS} WHERE c.id = ? LIMIT 1`,
     [commentId]
@@ -193,7 +207,7 @@ const fetchCommentById = async (db, commentId) => {
 };
 
 /** Load a comment (with FOR UPDATE inside transactions) or 404 */
-const getCommentOr404 = async (conn, commentId, forUpdate = false) => {
+export const getCommentOr404 = async (conn, commentId, forUpdate = false) => {
   const [[row]] = await conn.query(
     `SELECT id, video_id, user_id, parent_id, status, is_pinned
      FROM comments WHERE id = ? LIMIT 1 ${forUpdate ? "FOR UPDATE" : ""}`,
@@ -208,7 +222,7 @@ const visibleStatuses = (viewer) => viewer.isStaff
   ? [CommentStatus.VISIBLE, CommentStatus.HIDDEN, CommentStatus.DELETED]
   : [CommentStatus.VISIBLE, CommentStatus.DELETED];
 
-const notifyUser = (userId, event, data) => {
+export const notifyUser = (userId, event, data) => {
   try {
     socketIO.notify(`user_${userId}`, event, data);
   } catch (err) {
@@ -341,6 +355,8 @@ export const createComment = asyncHandler(async (req, res) => {
 
   const viewer = await getViewer(db, req.user.id);
   const video = await resolveVideo(db, video_provider_id);
+
+  console.log(video);
   await assertVideoAccess(db, viewer, video.id, video.is_free);
   await assertCommentRateLimit(viewer.id);
 
@@ -348,9 +364,9 @@ export const createComment = asyncHandler(async (req, res) => {
 
   // A staff member's own comment never shows up as "unanswered"
   const [result] = await db.query(
-    `INSERT INTO comments (video_id, user_id, author_name, author_avatar, body, staff_replied_at)
-     VALUES (?, ?, ?, ?, ?, ${viewer.isStaff ? "NOW()" : "NULL"})`,
-    [video.id, viewer.id, author.name, author.avatar, body]
+    `INSERT INTO comments (video_id, user_id, author_name, body, staff_replied_at)
+     VALUES (?, ?, ?, ?, ${viewer.isStaff ? "NOW()" : "NULL"})`,
+    [video.id, viewer.id, author.name, body]
   );
 
   await clearCache(videoCachePattern(video.id));
@@ -385,9 +401,9 @@ export const replyToComment = asyncHandler(async (req, res) => {
     if (root.status !== CommentStatus.VISIBLE) throw createError("You can't reply to this comment", 400);
 
     const [result] = await conn.query(
-      `INSERT INTO comments (video_id, user_id, parent_id, reply_to_id, author_name, author_avatar, body)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [root.video_id, viewer.id, rootId, replyToId, author.name, author.avatar, body]
+      `INSERT INTO comments (video_id, user_id, parent_id, reply_to_id, author_name, body)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [root.video_id, viewer.id, rootId, replyToId, author.name, body]
     );
 
     await conn.query(
@@ -568,156 +584,4 @@ export const unlikeComment = asyncHandler(async (req, res) => {
   });
 
   return sendSuccess(res, { comment_id: comment.id, liked_by_me: false, like_count: likeCount });
-});
-
-// ---------------------------------------------------------------------------
-// Staff only (routes use requireStaff)
-// ---------------------------------------------------------------------------
-
-/**
- * PATCH /comments/:comment_id/pin   { is_pinned: true|false }
- * One pinned comment per video, like YouTube.
- */
-export const setCommentPin = asyncHandler(async (req, res) => {
-  handleValidationErrors(req);
-  const { comment_id } = req.params;
-  const { is_pinned } = req.body;
-  const db = await dbConnectionPromise;
-
-  const videoId = await withTransaction(db, async (conn) => {
-    const comment = await getCommentOr404(conn, comment_id, true);
-    if (comment.parent_id !== null) throw createError("Only top-level comments can be pinned", 400);
-    if (is_pinned && comment.status !== CommentStatus.VISIBLE) throw createError("Only visible comments can be pinned", 400);
-
-    if (is_pinned) {
-      await conn.query(
-        "UPDATE comments SET is_pinned = 0 WHERE video_id = ? AND parent_id IS NULL AND is_pinned = 1",
-        [comment.video_id]
-      );
-    }
-    await conn.query("UPDATE comments SET is_pinned = ? WHERE id = ?", [is_pinned ? 1 : 0, comment.id]);
-    return comment.video_id;
-  });
-
-  await clearCache(videoCachePattern(videoId));
-
-  return sendSuccess(res, { comment_id: Number(comment_id), is_pinned }, is_pinned ? "Comment pinned" : "Comment unpinned");
-});
-
-/**
- * PATCH /comments/:comment_id/heart   { hearted: true|false }
- */
-export const setCommentHeart = asyncHandler(async (req, res) => {
-  handleValidationErrors(req);
-  const { comment_id } = req.params;
-  const { hearted } = req.body;
-  const db = await dbConnectionPromise;
-
-  const comment = await getCommentOr404(db, comment_id);
-  if (comment.status !== CommentStatus.VISIBLE) throw createError("Comment not found", 404);
-
-  await db.query("UPDATE comments SET staff_hearted = ? WHERE id = ?", [hearted ? 1 : 0, comment.id]);
-  await clearCache(videoCachePattern(comment.video_id));
-
-  if (hearted && comment.user_id !== req.user.id) {
-    notifyUser(comment.user_id, "comment:heart", { comment_id: comment.id });
-  }
-
-  return sendSuccess(res, { comment_id: comment.id, staff_hearted: hearted });
-});
-
-/**
- * PATCH /comments/:comment_id/status   { status: 'visible' | 'hidden' }
- * Hide/unhide any comment or reply (moderation).
- */
-export const setCommentStatus = asyncHandler(async (req, res) => {
-  handleValidationErrors(req);
-  const { comment_id } = req.params;
-  const { status } = req.body;
-  const db = await dbConnectionPromise;
-
-  const videoId = await withTransaction(db, async (conn) => {
-    const comment = await getCommentOr404(conn, comment_id, true);
-    if (comment.status === CommentStatus.DELETED) throw createError("Comment not found", 404);
-    if (comment.status === status) return comment.video_id;
-
-    await conn.query(
-      `UPDATE comments SET status = ? ${status === CommentStatus.HIDDEN ? ", is_pinned = 0" : ""} WHERE id = ?`,
-      [status, comment.id]
-    );
-
-    // reply_count only counts visible replies
-    if (comment.parent_id !== null) {
-      await conn.query(
-        status === CommentStatus.HIDDEN
-          ? "UPDATE comments SET reply_count = IF(reply_count > 0, reply_count - 1, 0) WHERE id = ?"
-          : "UPDATE comments SET reply_count = reply_count + 1 WHERE id = ?",
-        [comment.parent_id]
-      );
-    }
-    return comment.video_id;
-  });
-
-  await clearCache(videoCachePattern(videoId));
-
-  return sendSuccess(res, { comment_id: Number(comment_id), status }, `Comment ${status}`);
-});
-
-/**
- * GET /comments/staff/unanswered?video_provider_id=&cursor=&limit=
- * Top-level comments that no staff member has replied to yet, newest first.
- */
-export const listUnansweredComments = asyncHandler(async (req, res) => {
-  handleValidationErrors(req);
-  const { video_provider_id } = req.query;
-  const { limit, cursor } = getCursorPaginationParams(req.query, 20);
-  const db = await dbConnectionPromise;
-
-  const viewer = { id: req.user.id, isStaff: true };
-
-  let query = `
-    SELECT ${COMMENT_COLUMNS},
-      v.video_provider_id, v.thumbnail_url AS video_thumbnail,
-      l.title AS lesson_title, m.id AS module_id, m.title AS module_title
-    FROM comments c
-    ${COMMENT_JOINS}
-    JOIN videos v ON v.id = c.video_id
-    JOIN lessons l ON l.id = v.lesson_id
-    JOIN syllabus s ON s.id = l.syllabus_id
-    JOIN modules m ON m.id = s.module_id
-    WHERE c.parent_id IS NULL AND c.staff_replied_at IS NULL AND c.status = ?
-  `;
-  const params = [CommentStatus.VISIBLE];
-
-  if (video_provider_id) {
-    query += " AND v.video_provider_id = ?";
-    params.push(video_provider_id);
-  }
-  if (cursor) {
-    query += " AND c.id < ?";
-    params.push(cursor);
-  }
-  query += " ORDER BY c.id DESC LIMIT ?";
-  params.push(limit + 1);
-
-  const [rows] = await db.query(query, params);
-  const hasMore = rows.length > limit;
-  const items = hasMore ? rows.slice(0, limit) : rows;
-  const likedSet = await getLikedSet(db, viewer.id, items);
-
-  return res.status(200).json({
-    isSuccess: true,
-    data: items.map(r => ({
-      ...formatComment(r, viewer, likedSet),
-      video: {
-        video_provider_id: r.video_provider_id,
-        thumbnail: r.video_thumbnail,
-        lesson_title: r.lesson_title,
-        module_id: r.module_id,
-        module_title: r.module_title
-      }
-    })),
-    nextCursor: hasMore ? items[items.length - 1].id : null,
-    hasMore
-  });
 });

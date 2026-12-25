@@ -691,6 +691,32 @@ export const getPlans = asyncHandler(async (req, res) => {
   return sendSuccess(res, plans);
 });
 
+// Active links (seminars, events, ...) ordered by position, cursor-paginated.
+// cursor = position of the last item of the previous page.
+export const get_links = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { limit } = getCursorPaginationParams(req.query);
+  const cursor = req.query.cursor ?? null; // position is a DOUBLE, so don't parseInt it
+  const db = await dbConnectionPromise;
+
+  const [rows] = cursor !== null
+    ? await db.query(
+        "SELECT name, url, position FROM links WHERE is_active = 1 AND position > ? ORDER BY position ASC LIMIT ?",
+        [cursor, limit + 1]
+      )
+    : await db.query(
+        "SELECT name, url, position FROM links WHERE is_active = 1 ORDER BY position ASC LIMIT ?",
+        [limit + 1]
+      );
+
+  const hasMore = rows.length > limit;
+  const data = hasMore ? rows.slice(0, limit) : rows;
+  const nextCursor = hasMore ? data[data.length - 1].position : null;
+
+  return sendCursorPaginatedResponse(res, data, { nextCursor, hasMore });
+});
+
 export const get_latest_subscription = asyncHandler(async (req, res) => {
   const user_id = req.user.id;
 

@@ -38,6 +38,7 @@ import {
 } from '../utils/authHelper.js';
 import redisClient from "../config/redis.js";
 import { clearCache } from "../utils/cache.js";
+import { UserType } from "../utils/enums.js";
 import { sendOtpEmail, sendWelcomeEmail, sendVerificationEmail } from "./mail.controllers.js";
 
 function generateSecureOTP() {
@@ -272,6 +273,7 @@ const syncAuthBackend = async (req, res, emailInput, rawFingerprint, password, i
 
       return {
         user: userData,
+        isStaff: user?.user_type === UserType.STAFF ? 1 : 0, // new sign-ups default to 'user'
         accessToken,
         reasonCode: authReasonCode || 1
       };

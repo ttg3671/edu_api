@@ -26,10 +26,8 @@ export const listFavourites = asyncHandler(async (req, res) => {
     SELECT
       m.id,
       m.title,
-      m.description,
       m.thumbnail_url,
-      m.is_free,
-      f.created_at AS favourited_at
+      m.is_free
     FROM user_favourites f
     JOIN modules m ON m.id = f.module_id
     WHERE f.user_id = ? AND m.is_active = 1
@@ -73,7 +71,7 @@ export const getFavouriteStatus = asyncHandler(async (req, res) => {
     [user_id, module_id]
   );
 
-  return sendSuccess(res, { module_id, is_favourite: Boolean(row) });
+  return sendSuccess(res, { is_favourite: Boolean(row) });
 });
 
 /**
@@ -84,7 +82,7 @@ export const addFavourite = asyncHandler(async (req, res) => {
   const user_id = req.user?.id;
   if (!user_id) throw createError("Unauthorized", 401);
 
-  const { module_id } = req.params;
+  const { module_id } = req.body;
   const db = await dbConnectionPromise;
 
   const [[module]] = await db.query(
@@ -98,7 +96,7 @@ export const addFavourite = asyncHandler(async (req, res) => {
     [user_id, module_id]
   );
 
-  return sendSuccess(res, { module_id, is_favourite: true }, "Module added to favourites");
+  return sendSuccess(res, { module_id }, "Module added to favourites");
 });
 
 /**
@@ -117,5 +115,5 @@ export const removeFavourite = asyncHandler(async (req, res) => {
     [user_id, module_id]
   );
 
-  return sendSuccess(res, { module_id, is_favourite: false }, "Module removed from favourites");
+  return sendSuccess(res, "", "Module removed from favourites");
 });

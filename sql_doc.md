@@ -249,7 +249,6 @@ CREATE TABLE `comments` (
   `parent_id`        int UNSIGNED NULL DEFAULT NULL,
   `reply_to_id`      int UNSIGNED NULL DEFAULT NULL,
   `author_name`      varchar(100) NOT NULL,               -- snapshot of the profile name when posted
-  `author_avatar`    varchar(255) NULL DEFAULT NULL,      -- snapshot of the profile avatar when posted
   `body`             text NOT NULL,
   `status`           enum('visible','hidden','deleted') NOT NULL DEFAULT 'visible',
   `is_pinned`        tinyint(1) NOT NULL DEFAULT 0,       -- staff only, top-level only
@@ -280,3 +279,24 @@ CREATE TABLE `comment_likes` (
   CONSTRAINT `fk_cl_comment` FOREIGN KEY (`comment_id`) REFERENCES `comments` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_cl_user`    FOREIGN KEY (`user_id`)    REFERENCES `users`    (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- ============================================================
+-- External links (seminars, webinars, events, resources, ...)
+--   name     -> display name, e.g. "Spring Nutrition Seminar"
+--   url      -> must be an https:// link
+-- ============================================================
+CREATE TABLE `links` (
+  `id`         int(11) NOT NULL AUTO_INCREMENT,
+  `name`       varchar(150) NOT NULL,
+  `url`        varchar(2048) NOT NULL,
+  `is_active`  tinyint(1) NOT NULL DEFAULT 1,
+  `position`   DOUBLE NOT NULL DEFAULT 0.0,                -- manual ordering
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_links_active_pos` (`is_active`, `position`)     -- "active links, in order"
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Example:
+-- INSERT INTO `links` (`name`, `url`) VALUES ('Spring Nutrition Seminar', 'https://zoom.us/j/123456789');

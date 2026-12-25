@@ -62,5 +62,4 @@ typings/
 .next
 
 sql_doc.md
-api_doc.md
 swagger-output.json

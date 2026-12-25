@@ -8,30 +8,20 @@ import {
   updateComment,
   deleteComment,
   likeComment,
-  unlikeComment,
-  setCommentPin,
-  setCommentHeart,
-  setCommentStatus,
-  listUnansweredComments
+  unlikeComment
 } from "../controllers/comment.controllers.js";
 import { commentValidator } from "../validators/comment.validators.js";
 
 import authMiddleware from "../middleware/auth.middleware.js";
 import authorizeRoles from "../middleware/role.middleware.js";
 import requireVerifiedEmail from "../middleware/emailVerified.middleware.js";
-import requireStaff from "../middleware/staff.middleware.js";
 import { UserRole } from "../utils/enums.js";
 
 const commentRouter = Router();
 
-// All comment routes are for signed-in app users (staff are app users with users.user_type = 'staff')
+// All comment routes are for signed-in app users.
+// Staff-only actions (reply as staff, pin, heart, hide/show, unanswered list) live in routes/staff.routes.js.
 commentRouter.use(authMiddleware, authorizeRoles(UserRole.USER));
-
-// ----- Staff only -----
-commentRouter.get("/staff/unanswered", requireStaff, commentValidator.unanswered, listUnansweredComments);
-commentRouter.patch("/:comment_id/pin", requireStaff, commentValidator.setPin, setCommentPin);
-commentRouter.patch("/:comment_id/heart", requireStaff, commentValidator.setHeart, setCommentHeart);
-commentRouter.patch("/:comment_id/status", requireStaff, commentValidator.setStatus, setCommentStatus);
 
 // ----- Comments of a video -----
 commentRouter.get("/videos/:video_provider_id", commentValidator.listByVideo, listVideoComments);

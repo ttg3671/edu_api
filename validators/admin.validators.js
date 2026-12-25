@@ -352,3 +352,41 @@ export const planValidators = {
   ]
 };
 
+const linkUrlValidation = () =>
+  body('url')
+    .trim()
+    .notEmpty()
+    .withMessage('URL is required')
+    .bail()
+    .isLength({ max: 2048 })
+    .withMessage('URL cannot exceed 2048 characters')
+    .bail()
+    .isURL({ protocols: ['https'], require_protocol: true, require_valid_protocol: true })
+    .withMessage('URL must be a valid https:// link');
+
+export const linkValidators = {
+  get: [
+    param('id').isInt({ gt: 0 }).withMessage('Valid Link ID required').toInt(),
+    query('limit').optional().isInt({ min: 1 }).toInt(),
+    query('cursor').optional().isInt({ min: 1 }).toInt()
+  ],
+  create: [
+    nameValidation('Link name'),
+    linkUrlValidation(),
+    body('is_active').optional().isBoolean().toBoolean()
+  ],
+  update: [
+    param('id').isInt({ gt: 0 }).withMessage('Valid Link ID required').toInt(),
+    nameValidation('Link name'),
+    linkUrlValidation(),
+    body('is_active').optional().isBoolean().toBoolean()
+  ],
+  reorder: [
+    body('id').notEmpty().withMessage('ID is required').bail().isInt({ gt: 0 }).withMessage('Valid ID required').toInt(),
+    body('new_position').notEmpty().withMessage('New position is required').bail().isInt({ min: 1 }).withMessage('New position must be a positive integer').toInt()
+  ],
+  delete: [
+    param('id').isInt({ gt: 0 }).withMessage('Valid Link ID required').toInt()
+  ]
+};
+

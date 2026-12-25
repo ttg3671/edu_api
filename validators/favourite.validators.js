@@ -1,4 +1,4 @@
-import { param, query } from "express-validator";
+import { param, query, body } from "express-validator";
 
 const moduleIdParam = param("module_id")
   .notEmpty()
@@ -14,5 +14,15 @@ export const favouriteValidator = {
     query("cursor").optional().isInt({ min: 1 }).withMessage("cursor must be a positive integer").toInt()
   ],
 
-  byModule: [moduleIdParam]
+  byModule: [moduleIdParam],
+
+  addModule: [
+    body("module_id")
+      .notEmpty()
+      .withMessage("id is required")
+      .bail()
+      .isInt({ min: 1 })
+      .withMessage("id must be a positive integer")
+      .toInt()
+  ]
 };

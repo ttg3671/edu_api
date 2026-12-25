@@ -27,6 +27,7 @@ import {
 
 import logger from "../libs/logger.js";
 import { webhookQueue } from "../libs/queue.js";
+import { UserType } from "../utils/enums.js";
 import { 
   generateTokens, 
   setTokenCookie, 
@@ -121,7 +122,7 @@ export const get_token_verified = asyncHandler(async (req, res) => {
   const device_id = verifiedUser?.device_id;
   const device = verifiedUser?.device;
   const db = await dbConnectionPromise;
-  const [[user]] = await db.query("SELECT id, email, email_verified FROM users WHERE id = ?", [userId]);
+  const [[user]] = await db.query("SELECT id, email, email_verified, user_type FROM users WHERE id = ?", [userId]);
   if (!user) throw createError("Account not found. Please sign up or log in.", 404);
 
   const email = user.email;
@@ -172,6 +173,7 @@ export const get_token_verified = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, {
     user: userData,
+    isStaff: user.user_type === UserType.STAFF ? 1 : 0,
     accessToken,
     reasonCode: 1,
     device_id,

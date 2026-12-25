@@ -66,6 +66,12 @@ import {
   addPlan,
   updatePlan,
   deletePlan,
+  links_get,
+  links_edit,
+  links_post,
+  links_update,
+  links_reorder,
+  links_delete,
 } from "../controllers/admin.controllers.js";
 
 import {
@@ -81,7 +87,8 @@ import {
   lessonValidators,
   videoValidators,
   userValidators,
-  planValidators
+  planValidators,
+  linkValidators
 } from '../validators/admin.validators.js';
 
 import authMiddleware from "../middleware/auth.middleware.js";
@@ -190,6 +197,14 @@ adminRouter.get("/plans", planValidators.all, getPlans);
 adminRouter.post("/plans", planValidators.add, addPlan);
 adminRouter.put("/plans/:id", planValidators.update, updatePlan);
 adminRouter.delete("/plans/:id", planValidators.delete, deletePlan);
+
+// ------------ LINKS (seminars, events, ...) ------------
+adminRouter.get("/links", links_get);
+adminRouter.post("/links", linkValidators.create, links_post);
+adminRouter.put("/links/reorder", linkValidators.reorder, links_reorder); // before "/links/:id"
+adminRouter.get("/links/:id", linkValidators.get, links_edit);
+adminRouter.put("/links/:id", linkValidators.update, links_update);
+adminRouter.delete("/links/:id", linkValidators.delete, links_delete);
 
 // ------------ EMAIL DELIVERY MONITORING ------------
 adminRouter.get("/email-stats", asyncHandler(async (req, res) => {

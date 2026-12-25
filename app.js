@@ -24,6 +24,7 @@ import notificationRouter from "./routes/notification.routes.js";
 import cloudinaryRouter from "./routes/cloudinary.routes.js";
 import favouriteRouter from "./routes/favourite.routes.js";
 import commentRouter from "./routes/comment.routes.js";
+import staffRouter from "./routes/staff.routes.js";
 
 import errorMiddleware from "./middleware/error.middleware.js";
 
@@ -65,6 +66,7 @@ app.use("/api/v1/profile", profileRouter);
 app.use("/api/v1/cloudinary", cloudinaryRouter);
 app.use("/api/v1/favourites", favouriteRouter);
 app.use("/api/v1/comments", commentRouter);
+app.use("/api/v1/staff", staffRouter);
 
 app.use("/api/v1/payments", paymentRouter);
 app.use("/api/v1/logout", logoutRouter);

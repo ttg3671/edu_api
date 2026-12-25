@@ -175,6 +175,12 @@ export const userValidator = {
       .withMessage("total_duration_ms must be a non-negative integer (milliseconds)")
   ],
 
+  getLinks: [
+    query("limit").optional().isInt({ min: 1, max: 100 }).withMessage("limit must be between 1 and 100").toInt(),
+    // cursor = position of the last link from the previous page
+    query("cursor").optional().isFloat({ min: 0 }).withMessage("cursor must be a non-negative number").toFloat()
+  ],
+
   deleteContinueWatching: [
     param("id")
       .notEmpty()

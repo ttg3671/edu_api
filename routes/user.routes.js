@@ -10,6 +10,7 @@ import {
   getModulesLessonsData,
   get_lesson_data,
   getPlans,
+  get_links,
   get_latest_subscription,
   update_continue_watching,
   get_continue_watching_list,
@@ -32,6 +33,14 @@ const userRouter = Router();
 userRouter.get(
   "/plans", 
   getPlans
+);
+
+// Get active links (seminars, events, ...) ordered by position, paginated
+userRouter.get(
+  "/links",
+  userValidator.getLinks,
+  cacheMiddleware(300),
+  get_links
 );
 
 // Get search data by term and date

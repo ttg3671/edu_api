@@ -24,7 +24,7 @@ favouriteRouter.get("/", favouriteValidator.list, listFavourites);
 favouriteRouter.get("/:module_id", favouriteValidator.byModule, getFavouriteStatus);
 
 // Save a module
-favouriteRouter.post("/:module_id", favouriteValidator.byModule, addFavourite);
+favouriteRouter.post("/", favouriteValidator.addModule, addFavourite);
 
 // Remove a module
 favouriteRouter.delete("/:module_id", favouriteValidator.byModule, removeFavourite);

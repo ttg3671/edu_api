@@ -2402,3 +2402,149 @@ export const deletePlan = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, "", 'Plan deleted successfully');
 });
+
+
+// ------------ LINKS CRUD (seminars, events, external resources) -----------
+
+export const links_get = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { limit, cursor } = getCursorPaginationParams(req.query);
+  const db = await dbConnectionPromise;
+
+  let dataQuery;
+  let queryParams;
+
+  if (cursor) {
+    dataQuery = 'SELECT id, name, url, is_active, position FROM links WHERE id > ? ORDER BY position ASC, id ASC LIMIT ?';
+    queryParams = [cursor, limit + 1];
+  } else {
+    dataQuery = 'SELECT id, name, url, is_active, position FROM links ORDER BY position ASC, id ASC LIMIT ?';
+    queryParams = [limit + 1];
+  }
+
+  const [data] = await db.query(dataQuery, queryParams);
+
+  if (data.length === 0) {
+    return sendCursorPaginatedResponse(res, [], { nextCursor: null, hasMore: false });
+  }
+
+  const hasMore = data.length > limit;
+  const links = hasMore ? data.slice(0, limit) : data;
+  const nextCursor = hasMore ? links[links.length - 1].id : null;
+
+  return sendCursorPaginatedResponse(res, links, { nextCursor, hasMore });
+});
+
+export const links_edit = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { id } = req.params;
+  const db = await dbConnectionPromise;
+
+  const [[link]] = await db.query(
+    "SELECT id, name, url, is_active, position FROM links WHERE id = ? LIMIT 1",
+    [id]
+  );
+
+  if (!link) {
+    throw createError("Link not found...", 404);
+  }
+
+  return sendSuccess(res, link);
+});
+
+export const links_post = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { name, url, is_active = true } = req.body;
+  const db = await dbConnectionPromise;
+
+  const [[maxRow]] = await db.query("SELECT MAX(position) AS maxPos FROM links");
+  const position = (maxRow?.maxPos || 0) + 1000.0;
+
+  const [result] = await db.query(
+    "INSERT INTO links (name, url, is_active, position) VALUES (?, ?, ?, ?)",
+    [name, url, is_active, position]
+  );
+
+  await clearCache("cache:/api/v1/users/links*");
+
+  return sendSuccess(res, result.insertId, 'Link added successfully');
+});
+
+export const links_update = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { id } = req.params;
+  const { name, url, is_active } = req.body;
+  const db = await dbConnectionPromise;
+
+  const [[existing]] = await db.query("SELECT is_active FROM links WHERE id = ? LIMIT 1", [id]);
+
+  if (!existing) {
+    throw createError("Link not found...", 404);
+  }
+
+  const [result] = await db.query(
+    "UPDATE links SET name = ?, url = ?, is_active = ? WHERE id = ?",
+    [name, url, is_active ?? existing.is_active, id]
+  );
+
+  if (result.affectedRows === 0) {
+    throw createError("Update operation failed...", 500);
+  }
+
+  await clearCache("cache:/api/v1/users/links*");
+
+  return sendSuccess(res, "", 'Link updated successfully');
+});
+
+export const links_reorder = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { id, new_position } = req.body;
+  const db = await dbConnectionPromise;
+
+  await withTransaction(db, async (connection) => {
+    const [rows] = await connection.query(
+      "SELECT id FROM links ORDER BY position ASC, id ASC FOR UPDATE"
+    );
+
+    const currentIndex = rows.findIndex(r => r.id === id);
+    if (currentIndex === -1) throw createError("Link not found", 404);
+
+    // new_position is a 1-based rank; clamp it to the list bounds
+    const [itemToMove] = rows.splice(currentIndex, 1);
+    const targetRank = Math.min(Math.max(new_position, 1), rows.length + 1);
+    rows.splice(targetRank - 1, 0, itemToMove);
+
+    for (let i = 0; i < rows.length; i++) {
+      await connection.query(
+        "UPDATE links SET position = ? WHERE id = ?",
+        [(i + 1) * 1000, rows[i].id]
+      );
+    }
+  });
+
+  await clearCache("cache:/api/v1/users/links*");
+
+  return sendSuccess(res, { id, new_position }, "Link position updated successfully");
+});
+
+export const links_delete = asyncHandler(async (req, res) => {
+  handleValidationErrors(req);
+
+  const { id } = req.params;
+  const db = await dbConnectionPromise;
+
+  const [result] = await db.query("DELETE FROM links WHERE id = ?", [id]);
+
+  if (result.affectedRows === 0) {
+    throw createError("Link not found or failed to delete.", 404);
+  }
+
+  await clearCache("cache:/api/v1/users/links*");
+
+  return sendSuccess(res, "", 'Link deleted successfully');
+});

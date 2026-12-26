@@ -14,7 +14,7 @@ import {
 } from "../utils/paginationHelper.js";
 import { getOrSetCache, clearCache } from "../utils/cache.js";
 import { isReviewer, generateDeviceFingerprint } from "../utils/authHelper.js";
-import { CommentStatus, UserType } from "../utils/enums.js";
+import { CommentStatus, CommentReaction, UserType } from "../utils/enums.js";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -25,11 +25,17 @@ const COMMENT_RATE_WINDOW = 60;       // ... per user per this many seconds
 const DEFAULT_PROFILE_NAME = "Member"; // name given to new profiles at signup/login
 const DEFAULT_AUTHOR_NAME = "Usuario"; // last resort, if the user has no email
 
+// Counter in `comments` for each reaction
+const REACTION_COUNT_COLUMN = {
+  [CommentReaction.LIKE]: "like_count",
+  [CommentReaction.DISLIKE]: "dislike_count"
+};
+
 // Columns returned for every comment (c = comments, u = author, rt = replied-to comment)
 export const COMMENT_COLUMNS = `
   c.id, c.video_id, c.user_id, c.parent_id, c.reply_to_id,
   c.author_name, c.body, c.status,
-  c.is_pinned, c.staff_hearted, c.like_count, c.reply_count,
+  c.is_pinned, c.staff_hearted, c.like_count, c.dislike_count, c.reply_count,
   c.edited_at, c.created_at,
   (u.user_type = '${UserType.STAFF}') AS author_is_staff,
   rt.author_name AS reply_to_name
@@ -156,19 +162,19 @@ const assertCommentRateLimit = async (userId) => {
   }
 };
 
-/** Which of these comments has the viewer liked? */
-export const getLikedSet = async (db, userId, comments) => {
+/** The viewer's reaction on each of these comments: Map(comment id -> 'like' | 'dislike') */
+export const getReactionMap = async (db, userId, comments) => {
   const ids = comments.filter(c => c.status !== CommentStatus.DELETED).map(c => c.id);
-  if (!ids.length) return new Set();
+  if (!ids.length) return new Map();
   const [rows] = await db.query(
-    "SELECT comment_id FROM comment_likes WHERE user_id = ? AND comment_id IN (?)",
+    "SELECT comment_id, reaction FROM comment_likes WHERE user_id = ? AND comment_id IN (?)",
     [userId, ids]
   );
-  return new Set(rows.map(r => r.comment_id));
+  return new Map(rows.map(r => [r.comment_id, r.reaction]));
 };
 
 /** Shape a DB row for the API (never exposes user ids) */
-export const formatComment = (row, viewer, likedSet = new Set()) => {
+export const formatComment = (row, viewer, reactions = new Map()) => {
   const isDeleted = row.status === CommentStatus.DELETED;
   const isRoot = row.parent_id === null;
 
@@ -186,9 +192,11 @@ export const formatComment = (row, viewer, likedSet = new Set()) => {
     is_pinned: Boolean(row.is_pinned),
     staff_hearted: Boolean(row.staff_hearted),
     like_count: Number(row.like_count) || 0,
+    dislike_count: Number(row.dislike_count) || 0,
     is_edited: Boolean(row.edited_at),
     created_at: row.created_at,
-    liked_by_me: likedSet.has(row.id),
+    liked_by_me: reactions.get(row.id) === CommentReaction.LIKE,
+    disliked_by_me: reactions.get(row.id) === CommentReaction.DISLIKE,
     is_mine: !isDeleted && row.user_id === viewer.id
   };
 
@@ -288,13 +296,13 @@ export const listVideoComments = asyncHandler(async (req, res) => {
     : await loadPage();
 
   const all = [...page.pinned, ...page.items];
-  const likedSet = await getLikedSet(db, viewer.id, all);
+  const reactions = await getReactionMap(db, viewer.id, all);
 
   return res.status(200).json({
     isSuccess: true,
     data: {
-      pinned: page.pinned.map(r => formatComment(r, viewer, likedSet)),
-      comments: page.items.map(r => formatComment(r, viewer, likedSet))
+      pinned: page.pinned.map(r => formatComment(r, viewer, reactions)),
+      comments: page.items.map(r => formatComment(r, viewer, reactions))
     },
     nextCursor: page.nextCursor,
     hasMore: page.hasMore
@@ -333,11 +341,11 @@ export const listReplies = asyncHandler(async (req, res) => {
   const [rows] = await db.query(query, params);
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
-  const likedSet = await getLikedSet(db, viewer.id, items);
+  const reactions = await getReactionMap(db, viewer.id, items);
 
   return res.status(200).json({
     isSuccess: true,
-    data: items.map(r => formatComment(r, viewer, likedSet)),
+    data: items.map(r => formatComment(r, viewer, reactions)),
     nextCursor: hasMore ? items[items.length - 1].id : null,
     hasMore
   });
@@ -495,7 +503,7 @@ export const deleteComment = asyncHandler(async (req, res) => {
           [CommentStatus.DELETED, comment.id]
         );
         await conn.query("DELETE FROM comment_likes WHERE comment_id = ?", [comment.id]);
-        await conn.query("UPDATE comments SET like_count = 0 WHERE id = ?", [comment.id]);
+        await conn.query("UPDATE comments SET like_count = 0, dislike_count = 0 WHERE id = ?", [comment.id]);
       } else {
         await conn.query("DELETE FROM comments WHERE id = ?", [comment.id]);
       }
@@ -531,57 +539,154 @@ export const deleteComment = asyncHandler(async (req, res) => {
 });
 
 /**
- * POST /comments/:comment_id/like
+ * Change the viewer's reaction on a comment or reply and keep both counters in sync.
+ * getNext(current) receives 'like' | 'dislike' | null and returns the new reaction.
+ * The comment row is locked first, so fast double taps run one after the other.
  */
-export const likeComment = asyncHandler(async (req, res) => {
+const changeReaction = async (req, res, getNext, { visibleOnly = true } = {}) => {
   handleValidationErrors(req);
   const { comment_id } = req.params;
   const db = await dbConnectionPromise;
 
   const viewer = await getViewer(db, req.user.id);
-  const comment = await getCommentOr404(db, comment_id);
-  if (comment.status !== CommentStatus.VISIBLE) throw createError("Comment not found", 404);
 
-  const likeCount = await withTransaction(db, async (conn) => {
-    const [result] = await conn.query(
-      "INSERT IGNORE INTO comment_likes (comment_id, user_id) VALUES (?, ?)",
+  const { videoId, changed, data } = await withTransaction(db, async (conn) => {
+    const comment = await getCommentOr404(conn, comment_id, true);
+    if (visibleOnly && comment.status !== CommentStatus.VISIBLE) throw createError("Comment not found", 404);
+
+    const [[saved]] = await conn.query(
+      "SELECT reaction FROM comment_likes WHERE comment_id = ? AND user_id = ?",
       [comment.id, viewer.id]
     );
-    if (result.affectedRows) {
-      await conn.query("UPDATE comments SET like_count = like_count + 1 WHERE id = ?", [comment.id]);
+    const current = saved?.reaction ?? null;
+    const next = getNext(current);
+
+    if (next !== current) {
+      if (next === null) {
+        await conn.query(
+          "DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?",
+          [comment.id, viewer.id]
+        );
+      } else if (current === null) {
+        await conn.query(
+          "INSERT INTO comment_likes (comment_id, user_id, reaction) VALUES (?, ?, ?)",
+          [comment.id, viewer.id, next]
+        );
+      } else {
+        await conn.query(
+          "UPDATE comment_likes SET reaction = ? WHERE comment_id = ? AND user_id = ?",
+          [next, comment.id, viewer.id]
+        );
+      }
+
+      // Column names come from this fixed map, never from user input
+      if (current) {
+        const column = REACTION_COUNT_COLUMN[current];
+        await conn.query(
+          `UPDATE comments SET ${column} = IF(${column} > 0, ${column} - 1, 0) WHERE id = ?`,
+          [comment.id]
+        );
+      }
+      if (next) {
+        const column = REACTION_COUNT_COLUMN[next];
+        await conn.query(`UPDATE comments SET ${column} = ${column} + 1 WHERE id = ?`, [comment.id]);
+      }
     }
-    const [[row]] = await conn.query("SELECT like_count FROM comments WHERE id = ?", [comment.id]);
-    return Number(row?.like_count) || 0;
+
+    const [[counts]] = await conn.query(
+      "SELECT like_count, dislike_count FROM comments WHERE id = ?",
+      [comment.id]
+    );
+
+    return {
+      videoId: comment.video_id,
+      changed: next !== current,
+      data: {
+        comment_id: comment.id,
+        liked_by_me: next === CommentReaction.LIKE,
+        disliked_by_me: next === CommentReaction.DISLIKE,
+        like_count: Number(counts.like_count) || 0,
+        dislike_count: Number(counts.dislike_count) || 0
+      }
+    };
   });
 
-  return sendSuccess(res, { comment_id: comment.id, liked_by_me: true, like_count: likeCount });
-});
+  if (changed) await clearCache(videoCachePattern(videoId));
+
+  return sendSuccess(res, data);
+};
+
+/** Pressing the same button again removes the reaction; the other button switches it */
+const toggleTo = (reaction) => (current) => (current === reaction ? null : reaction);
+
+/**
+ * POST /comments/:comment_id/like
+ * Toggle like on a comment or reply (replaces a dislike).
+ */
+export const likeComment = asyncHandler((req, res) =>
+  changeReaction(req, res, toggleTo(CommentReaction.LIKE))
+);
+
+/**
+ * POST /comments/:comment_id/dislike
+ * Toggle dislike on a comment or reply (replaces a like).
+ */
+export const dislikeComment = asyncHandler((req, res) =>
+  changeReaction(req, res, toggleTo(CommentReaction.DISLIKE))
+);
 
 /**
  * DELETE /comments/:comment_id/like
+ * Remove a like; does nothing if there is no like (a dislike is kept).
  */
-export const unlikeComment = asyncHandler(async (req, res) => {
-  handleValidationErrors(req);
-  const { comment_id } = req.params;
-  const db = await dbConnectionPromise;
+export const unlikeComment = asyncHandler((req, res) =>
+  changeReaction(
+    req,
+    res,
+    (current) => (current === CommentReaction.LIKE ? null : current),
+    { visibleOnly: false }
+  )
+);
 
-  const viewer = await getViewer(db, req.user.id);
-  const comment = await getCommentOr404(db, comment_id);
 
-  const likeCount = await withTransaction(db, async (conn) => {
-    const [result] = await conn.query(
-      "DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?",
-      [comment.id, viewer.id]
-    );
-    if (result.affectedRows) {
-      await conn.query(
-        "UPDATE comments SET like_count = IF(like_count > 0, like_count - 1, 0) WHERE id = ?",
-        [comment.id]
-      );
-    }
-    const [[row]] = await conn.query("SELECT like_count FROM comments WHERE id = ?", [comment.id]);
-    return Number(row?.like_count) || 0;
-  });
+// <?php
 
-  return sendSuccess(res, { comment_id: comment.id, liked_by_me: false, like_count: likeCount });
-});
+// header("Access-Control-Allow-Origin: *");
+
+// require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
+
+// // database connectiong
+// $conn= mysqli_connect($host, $username, $pass,$db);
+// mysqli_set_charset($conn, "utf8mb4");
+
+// $value=$_POST['value'];
+// $id=$_POST['id'];
+
+// if ($conn->connect_error) {
+//     die("Connection failed: " . $conn->connect_error);
+// }
+
+// if($value==0){ // +1 like
+//     $query= "update comments set likes=likes+1 where id=$id";
+// }
+// else if($value==1){ // -1 like
+//     $query= "update comments set likes=likes-1 where id=$id";
+// }
+// else if($value==2){ // +1 dislike
+//     $query= "update comments set dislikes=dislikes+1 where id=$id";
+// }
+// else if($value==3){ // -1 dislike
+//     $query= "update comments set dislikes=dislikes-1 where id=$id";
+// }
+// else if($value==4){ // +1 like -1 dislike
+//     $query= "update comments set likes=likes+1, dislikes=dislikes-1 
+//     where id=$id";
+// }
+// else if($value==5){ // +1 dislike -1 like
+//     $query= "update comments set dislikes=dislikes+1, likes=likes-1
+//     where id=$id";
+// }
+
+// $conn->query($query);
+
+// $conn->close();

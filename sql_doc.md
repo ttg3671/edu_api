@@ -253,7 +253,8 @@ CREATE TABLE `comments` (
   `status`           enum('visible','hidden','deleted') NOT NULL DEFAULT 'visible',
   `is_pinned`        tinyint(1) NOT NULL DEFAULT 0,       -- staff only, top-level only
   `staff_hearted`    tinyint(1) NOT NULL DEFAULT 0,       -- staff "heart" on a comment
-  `like_count`       int UNSIGNED NOT NULL DEFAULT 0,     -- kept in sync with comment_likes
+  `like_count`       int UNSIGNED NOT NULL DEFAULT 0,     -- kept in sync with comment_likes (reaction = 'like')
+  `dislike_count`    int UNSIGNED NOT NULL DEFAULT 0,     -- kept in sync with comment_likes (reaction = 'dislike')
   `reply_count`      int UNSIGNED NOT NULL DEFAULT 0,     -- top-level only
   `staff_replied_at` timestamp NULL DEFAULT NULL,         -- top-level only: set when staff replies
   `edited_at`        timestamp NULL DEFAULT NULL,
@@ -269,10 +270,14 @@ CREATE TABLE `comments` (
   CONSTRAINT `fk_c_reply`  FOREIGN KEY (`reply_to_id`) REFERENCES `comments` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- One like per user per comment (works for comments and replies)
+-- One reaction (like OR dislike) per user per comment (works for comments and replies)
+-- Existing databases:
+--   ALTER TABLE comment_likes ADD COLUMN reaction ENUM('like','dislike') NOT NULL DEFAULT 'like' AFTER user_id;
+--   ALTER TABLE comments ADD COLUMN dislike_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER like_count;
 CREATE TABLE `comment_likes` (
   `comment_id` int UNSIGNED NOT NULL,
   `user_id`    int(11) NOT NULL,
+  `reaction`   enum('like','dislike') NOT NULL DEFAULT 'like',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`comment_id`, `user_id`),
   KEY `idx_cl_user` (`user_id`),

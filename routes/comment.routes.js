@@ -8,6 +8,7 @@ import {
   updateComment,
   deleteComment,
   likeComment,
+  dislikeComment,
   unlikeComment
 } from "../controllers/comment.controllers.js";
 import { commentValidator } from "../validators/comment.validators.js";
@@ -31,8 +32,9 @@ commentRouter.post("/videos/:video_provider_id", requireVerifiedEmail, commentVa
 commentRouter.get("/:comment_id/replies", commentValidator.listReplies, listReplies);
 commentRouter.post("/:comment_id/replies", requireVerifiedEmail, commentValidator.reply, replyToComment);
 
-// ----- Likes -----
+// ----- Likes / dislikes (comments and replies; POST toggles) -----
 commentRouter.post("/:comment_id/like", commentValidator.byId, likeComment);
+commentRouter.post("/:comment_id/dislike", commentValidator.byId, dislikeComment);
 commentRouter.delete("/:comment_id/like", commentValidator.byId, unlikeComment);
 
 // ----- Edit / delete (owner; delete also staff) -----

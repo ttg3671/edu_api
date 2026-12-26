@@ -15,6 +15,12 @@ export const CommentStatus = {
   DELETED: 'deleted'
 };
 
+// comment_likes.reaction
+export const CommentReaction = {
+  LIKE: 'like',
+  DISLIKE: 'dislike'
+};
+
 export const UIStyle = {
   GRID: 'grid',
   LIST: 'list',
@@ -46,6 +52,7 @@ export const SubscriptionStatus = {
 
 Object.freeze(UserType);
 Object.freeze(CommentStatus);
+Object.freeze(CommentReaction);
 Object.freeze(UIStyle);
 Object.freeze(LayoutType);
 Object.freeze(AspectRatio);

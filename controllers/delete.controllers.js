@@ -39,11 +39,12 @@ export const userAccount = asyncHandler(async (req, res) => {
       [user_id]
     );
 
-    // 1. Likes this user gave on other people's comments
+    // 1. Likes and dislikes this user gave on other people's comments
     await connection.query(
       `UPDATE comments c
        JOIN comment_likes cl ON cl.comment_id = c.id
-       SET c.like_count = IF(c.like_count > 0, c.like_count - 1, 0)
+       SET c.like_count = IF(cl.reaction = 'like' AND c.like_count > 0, c.like_count - 1, c.like_count),
+           c.dislike_count = IF(cl.reaction = 'dislike' AND c.dislike_count > 0, c.dislike_count - 1, c.dislike_count)
        WHERE cl.user_id = ?`,
       [user_id]
     );

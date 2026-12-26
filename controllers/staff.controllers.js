@@ -16,7 +16,7 @@ import {
   COMMENT_JOINS,
   videoCachePattern,
   getAuthorSnapshot,
-  getLikedSet,
+  getReactionMap,
   formatComment,
   fetchCommentById,
   getCommentOr404,
@@ -63,13 +63,13 @@ export const getCommentThread = asyncHandler(async (req, res) => {
 
   const hasMore = rows.length > limit;
   const replies = hasMore ? rows.slice(0, limit) : rows;
-  const likedSet = await getLikedSet(db, viewer.id, [rootRow, ...replies]);
+  const reactions = await getReactionMap(db, viewer.id, [rootRow, ...replies]);
 
   return res.status(200).json({
     isSuccess: true,
     data: {
-      comment: formatComment(rootRow, viewer, likedSet),
-      replies: replies.map(r => formatComment(r, viewer, likedSet))
+      comment: formatComment(rootRow, viewer, reactions),
+      replies: replies.map(r => formatComment(r, viewer, reactions))
     },
     nextCursor: hasMore ? replies[replies.length - 1].id : null,
     hasMore
@@ -245,21 +245,13 @@ export const listUnansweredComments = asyncHandler(async (req, res) => {
   const viewer = { id: req.user.id, isStaff: true };
 
   let query = `
-    SELECT ${COMMENT_COLUMNS},
-      v.video_provider_id, v.thumbnail_url AS video_thumbnail,
-      l.title AS lesson_title, m.id AS module_id, m.title AS module_title
-    FROM comments c
-    ${COMMENT_JOINS}
-    JOIN videos v ON v.id = c.video_id
-    JOIN lessons l ON l.id = v.lesson_id
-    JOIN syllabus s ON s.id = l.syllabus_id
-    JOIN modules m ON m.id = s.module_id
+    SELECT ${COMMENT_COLUMNS} FROM comments c ${COMMENT_JOINS}
     WHERE c.parent_id IS NULL AND c.staff_replied_at IS NULL AND c.status = ?
   `;
   const params = [CommentStatus.VISIBLE];
 
   if (video_provider_id) {
-    query += " AND v.video_provider_id = ?";
+    query += " AND c.video_id IN (SELECT id FROM videos WHERE video_provider_id = ?)";
     params.push(video_provider_id);
   }
   if (cursor) {
@@ -272,20 +264,11 @@ export const listUnansweredComments = asyncHandler(async (req, res) => {
   const [rows] = await db.query(query, params);
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
-  const likedSet = await getLikedSet(db, viewer.id, items);
+  const reactions = await getReactionMap(db, viewer.id, items);
 
   return res.status(200).json({
     isSuccess: true,
-    data: items.map(r => ({
-      ...formatComment(r, viewer, likedSet),
-      video: {
-        video_provider_id: r.video_provider_id,
-        thumbnail: r.video_thumbnail,
-        lesson_title: r.lesson_title,
-        module_id: r.module_id,
-        module_title: r.module_title
-      }
-    })),
+    data: items.map(r => formatComment(r, viewer, reactions)),
     nextCursor: hasMore ? items[items.length - 1].id : null,
     hasMore
   });
